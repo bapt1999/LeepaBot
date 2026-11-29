@@ -90,6 +90,7 @@ class ToolSession:
         self.discord_reader = discord_reader
         self.discord_calls = 0
         self.discord_read_succeeded = False
+        self.outcomes = []
         self.reminders = 0
         self.names = set(SPECS) if server_config.NOTEBOOK_WRITES and self.turn_id else READ_TOOLS
         self.definitions = [
@@ -162,7 +163,7 @@ class ToolSession:
         logger.warning("[TOOLS] turn=%s unfinished=%s %s", self.turn_id, missing, detail)
         return {
             "thinking_block": "", "reaction_emoji": "", "internal_mood": "tool_error",
-            "response": f"I couldn't complete {work}. The tool was unavailable, failed, or reached this turn's limits.",
+            "response": "", "_failed": True, "_tool_failure": True,
         }
 
     def request_completion(self, messages: list[dict], message: dict, final_only: bool, extra: str = "") -> bool:
@@ -227,7 +228,6 @@ class ToolSession:
         )
         if any(self.selection.get("required_tools", {}).values()) or self.selection.get("required_output"):
             status += "\nTURN SELECTION:\n" + json.dumps({
-                "task": self.selection.get("task", ""),
                 "required_tools": self.selection.get("required_tools", {}),
                 "required_output": self.selection.get("required_output"),
                 "notebook_action": self.selection.get("notebook_action"),
@@ -241,9 +241,9 @@ class ToolSession:
                 "Do not invent data if research fails. Report obstacles honestly. "
                 "Finish with the usual JSON only after doing the work; promises are not actions."
             )
-        elif self.selection.get("task"):
-            status += "\nTASK CONTEXT: " + json.dumps(self.selection["task"], ensure_ascii=False)
         request_messages = [dict(message) for message in messages]
+        if self.selection.get("task") and len(request_messages) > 1 and request_messages[1]["role"] == "user":
+            request_messages[1]["content"] += "\nSelector suggestion for this turn (advisory): " + json.dumps(self.selection["task"], ensure_ascii=False)
         request_messages[0]["content"] += "\n\n" + status
         # OpenRouter may reject forced choices; our completion checks still apply.
         force_tool = bool(actionable) and provider != "openrouter"
@@ -376,10 +376,9 @@ class ToolSession:
             return await self._execute_python(call)
         if name in discord_history.SPECS:
             return await self._execute_discord(call)
-        self.actions += 1
         started = time.monotonic()
         try:
-            if self.actions > MAX_TOOL_ACTIONS or self.cancelled():
+            if self.actions >= MAX_TOOL_ACTIONS or self.cancelled():
                 raise NotebookError("Tool limit reached or turn cancelled. Finish without more tools.")
             if self.notebook is None or name not in self.names:
                 raise NotebookError("This tool is unavailable.")
@@ -388,16 +387,21 @@ class ToolSession:
                 raise NotebookError("Invalid tool arguments.")
             args = json.loads(raw, object_pairs_hook=_unique_object)
             properties, required, _ = SPECS[name]
-            if not isinstance(args, dict) or set(args) - set(properties) or set(required) - set(args):
-                raise NotebookError("Arguments must match the tool's documented fields.")
+            if not isinstance(args, dict):
+                raise NotebookError("Expected a JSON object.")
+            missing = sorted(set(required) - args.keys())
+            extra = sorted(args.keys() - properties.keys())
+            if missing or extra:
+                raise NotebookError(f"Missing: {missing!r}; unexpected: {str(extra)[:160]}; allowed: {sorted(properties)}.")
             for key, value in args.items():
                 if properties[key]["type"] == "integer":
                     if type(value) is not int or not 0 <= value <= 1_000_000:
-                        raise NotebookError("Offsets and page numbers must be nonnegative integers.")
+                        raise NotebookError(f"{key} must be an integer from 0 to 1000000.")
                 elif not isinstance(value, str) or len(value.encode("utf-8")) > 32768:
-                    raise NotebookError("Text arguments must be strings of at most 32 KiB.")
+                    raise NotebookError(f"{key} must be a string of at most 32 KiB.")
             if name == "search_files" and not 1 <= len(args["query"].strip()) <= 200:
                 raise NotebookError("Use a search phrase between 1 and 200 characters.")
+            self.actions += 1
             signature = json.dumps([name, args], sort_keys=True, ensure_ascii=False)
             operation_id = f"{self.scope}:{self.turn_id}:{hashlib.sha256(signature.encode()).hexdigest()}"
             result = await asyncio.to_thread(self.notebook.run, name, args, operation_id, self.origin, self.cancelled)

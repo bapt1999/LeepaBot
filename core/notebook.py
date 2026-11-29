@@ -236,7 +236,7 @@ class Notebook:
                         index = body.casefold().find(query)
                         if index >= 0 or query in item["path"].casefold():
                             start = max(0, index - 100)
-                            matches.append({"path": item["path"], "excerpt": body[start:start + 400]})
+                            matches.append({"path": item["path"], "revision": _revision(body), "excerpt": body[start:start + 400]})
                     files = matches
                 page = args.get("page", 0)
                 start = page * PAGE_SIZE
