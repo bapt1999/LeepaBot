@@ -57,7 +57,7 @@ PROMPT_ASSEMBLER_CHAIN = list(dict.fromkeys([SELECTOR_PRIMARY, *PROMPT_ASSEMBLER
 
 PROFILES = {
     "selector_gemini_flash": {
-        "provider": "openrouter", "model": "google/gemini-3.6-flash",
+        "provider": "gemini", "model": "gemini-3.6-flash",
         "structured_outputs": True,
     },
     "deepseek_v41_siliconflow": {
@@ -174,7 +174,11 @@ PROVIDERS = {
     "groq": {"url": "https://api.groq.com/openai/v1", "key": os.getenv("GROQ_API_KEY")},
     "deepseek": {"url": "https://api.deepseek.com/v1", "key": os.getenv("DEEPSEEK_API_KEY")},
     "openrouter": {"url": "https://openrouter.ai/api/v1", "key": os.getenv("OPENROUTER_API_KEY")},
-    "gemini": {"url": "https://generativelanguage.googleapis.com/v1beta/models", "key": os.getenv("GEMINI_API_KEY")},
+    "gemini": {
+        "url": "https://generativelanguage.googleapis.com/v1beta/models",
+        "chat_url": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+        "key": os.getenv("GEMINI_API_KEY"),
+    },
     "siliconflow": {"url": "https://api.siliconflow.com/v1", "key": os.getenv("SILICONFLOW_API_KEY")},
 }
 
@@ -773,8 +777,7 @@ async def _request_prompt_selection(profile_key: str, messages: list[dict], use_
     provider = PROVIDERS.get(provider_name)
     if not provider or not provider.get("key"):
         raise PromptSelectionError("configuration", f"Missing API key for {provider_name}.")
-    if provider_name == "gemini":
-        raise PromptSelectionError("configuration", "Selector routes must use a chat/completions endpoint.")
+    endpoint = provider.get("chat_url") or f"{provider['url']}/chat/completions"
 
     payload = {
         "model": profile["model"], "messages": messages,
@@ -796,7 +799,7 @@ async def _request_prompt_selection(profile_key: str, messages: list[dict], use_
     logger.info("[SAMPLING] %s → %s | temp=%s", profile_key, profile["model"], PROMPT_ASSEMBLER_TEMPERATURE)
     client = await get_http_client()
     try:
-        response = await client.post(f"{provider['url']}/chat/completions", headers=headers, json=payload)
+        response = await client.post(endpoint, headers=headers, json=payload)
     except httpx.TimeoutException as error:
         raise PromptSelectionError("timeout", str(error) or "Provider timed out.", retryable=True) from error
     except httpx.RequestError as error:

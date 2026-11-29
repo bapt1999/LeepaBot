@@ -31,7 +31,7 @@ PAGE = {"type": "integer", "minimum": 0, "description": "Page number, starting a
 SPECS = {
     "list_files": ({"folder": FOLDER, "page": PAGE}, [], "List notebook files recursively. Follow next_page for more."),
     "search_files": ({"query": {"type": "string"}, "folder": FOLDER, "page": PAGE}, ["query"], "Search filenames and text for a literal phrase, ignoring case."),
-    "read_file": ({"path": PATH, "offset": {"type": "integer", "minimum": 0, "description": "Character offset, starting at zero; use next_offset for the next section."}}, ["path"], "Read the current file by path. Only offset is optional. Revision is returned for later edits."),
+    "read_file": ({"path": PATH, "offset": {"type": "integer", "minimum": 0, "description": "Character offset, starting at zero; use next_offset for the next section."}}, ["path"], "Read the current text by path, optionally starting at offset. The revision is returned for use when editing."),
     "write_file": ({"path": PATH, "text": TEXT, "revision": REVISION}, ["path", "text", "revision"], "Create or replace a note. Read an existing note before replacing it."),
     "append_file": ({"path": PATH, "text": TEXT, "revision": REVISION}, ["path", "text", "revision"], "Append exact text to an existing note, including any needed newline."),
     "move_file": ({"path": PATH, "destination": PATH, "revision": REVISION}, ["path", "destination", "revision"], "Rename or move a note without overwriting another file."),
@@ -390,7 +390,7 @@ class ToolSession:
             if not isinstance(args, dict):
                 raise NotebookError("Expected a JSON object.")
             if name == "read_file":
-                args.pop("revision", None)  # Reads always return the current version.
+                args.pop("revision", None)  # A read always returns the current revision.
             missing = sorted(set(required) - args.keys())
             extra = sorted(args.keys() - properties.keys())
             if missing or extra:
